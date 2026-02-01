@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "fetch": {
+      "command": "python",
+      "args": ["examples/fetch_server.py"],
+      "env": {}
+    }
+  },
+  "model": "GPT-OSS:120b",
+  "ollamaBaseUrl": "http://localhost:11434/v1"
+}
