@@ -4,6 +4,11 @@
       "command": "python",
       "args": ["examples/fetch_server.py"],
       "env": {}
+    },
+    "pdf_phone": {
+      "command": "python",
+      "args": ["examples/pdf_phone_server.py"],
+      "env": {}
     }
   },
   "model": "GPT-OSS:120b",
