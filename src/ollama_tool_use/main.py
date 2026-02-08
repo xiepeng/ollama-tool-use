@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import sys
+import time
 from pathlib import Path
 
 from ollama_tool_use.config import load_config
@@ -87,17 +88,25 @@ async def _run_tool_loop(
     mcp: MCPManager,
     tools: list[dict],
     messages: list[dict],
+    timings: list[dict] | None = None,
 ) -> str | None:
     """Run the LLM tool-calling loop until a final text response or max iterations.
 
     Returns the final assistant text, or None if max iterations were reached.
+    If *timings* is provided, appends ``{"label": ..., "ms": ...}`` dicts for
+    every LLM call and tool call.
     """
     for iteration in range(MAX_TOOL_ITERATIONS):
+        t0 = time.perf_counter()
         response = await llm.chat(messages, tools=tools if tools else None)
+        llm_ms = (time.perf_counter() - t0) * 1000
         choice = response.choices[0]
         msg = choice.message
 
         if msg.tool_calls:
+            if timings is not None:
+                timings.append({"label": "llm (tool selection)", "ms": llm_ms})
+            print(f"  [LLM took {llm_ms:.0f} ms]", file=sys.stderr)
             messages.append(msg.model_dump(exclude_none=True))
 
             for tool_call in msg.tool_calls:
@@ -110,11 +119,17 @@ async def _run_tool_loop(
                 print(f"  [Calling tool: {fn_name}]", file=sys.stderr)
                 log.debug("Tool call args: %s", fn_args)
 
+                t0 = time.perf_counter()
                 try:
                     result = await mcp.call_tool(fn_name, fn_args)
                 except Exception as exc:
                     result = f"Error calling tool: {exc}"
                     log.exception("Tool call failed")
+                tool_ms = (time.perf_counter() - t0) * 1000
+
+                print(f"  [{fn_name} took {tool_ms:.0f} ms]", file=sys.stderr)
+                if timings is not None:
+                    timings.append({"label": fn_name, "ms": tool_ms})
 
                 messages.append(
                     {
@@ -124,6 +139,9 @@ async def _run_tool_loop(
                     }
                 )
         else:
+            if timings is not None:
+                timings.append({"label": "llm (final analysis)", "ms": llm_ms})
+            print(f"  [LLM final analysis took {llm_ms:.0f} ms]", file=sys.stderr)
             content = msg.content or ""
             messages.append({"role": "assistant", "content": content})
             return content
@@ -167,7 +185,8 @@ async def run_llm_extraction(
     ]
 
     print(f"Extracting {target} from {pdf_path} ...", file=sys.stderr)
-    reply = await _run_tool_loop(llm, mcp, tools, messages)
+    timings: list[dict] = []
+    reply = await _run_tool_loop(llm, mcp, tools, messages, timings=timings)
 
     if reply is None:
         print("Error: LLM did not produce a final response", file=sys.stderr)
@@ -178,6 +197,14 @@ async def run_llm_extraction(
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
+
+    # Print timing summary
+    print("\n--- Timing Summary ---", file=sys.stderr)
+    total_ms = 0.0
+    for t in timings:
+        print(f"  {t['label']}: {t['ms']:.0f} ms", file=sys.stderr)
+        total_ms += t["ms"]
+    print(f"  {'total':}: {total_ms:.0f} ms", file=sys.stderr)
 
     print(json.dumps(result, indent=2))
 
