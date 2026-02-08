@@ -5,9 +5,9 @@
       "args": ["examples/fetch_server.py"],
       "env": {}
     },
-    "pdf_phone": {
+    "pdf_tools": {
       "command": ".venv/bin/python",
-      "args": ["examples/pdf_phone_server.py"],
+      "args": ["examples/pdf_tools_server.py"],
       "env": {}
     }
   },

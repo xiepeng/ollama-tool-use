@@ -26,9 +26,9 @@ def _build_extraction_prompt(target: str) -> str:
     return (
         f"You are a document analysis assistant. Your task is to extract all "
         f"{target} from a PDF document.\n\n"
-        "STEP 1: Call pdf_phone__pdf_to_images with the PDF path to convert pages to images.\n"
-        "STEP 2: For each page image, call pdf_phone__ocr_extract_text to get text with bounding boxes.\n"
-        "STEP 3: Optionally call pdf_phone__detect_layout for additional context.\n"
+        "STEP 1: Call pdf_tools__pdf_to_images with the PDF path to convert pages to images.\n"
+        "STEP 2: For each page image, call pdf_tools__ocr_extract_text to get text with bounding boxes.\n"
+        "STEP 3: Optionally call pdf_tools__detect_layout for additional context.\n"
         f"STEP 4: Analyze the OCR results to identify all {target}. Use surrounding "
         "text as context (labels, headers, nearby words) to determine what each "
         "piece of text represents. Be aware that handwritten text may be misread "

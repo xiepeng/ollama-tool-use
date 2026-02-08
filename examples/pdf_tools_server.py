@@ -5,7 +5,7 @@ Tools:
   2. ocr_extract_text - Run PaddleOCR on an image
   3. detect_layout    - Classify layout regions with LayoutLMv3
 
-Run standalone:  python examples/pdf_phone_server.py
+Run standalone:  python examples/pdf_tools_server.py
 Typically launched automatically via mcp_servers.json config.
 """
 from __future__ import annotations
@@ -17,7 +17,7 @@ from pathlib import Path
 import pymupdf
 from mcp.server.fastmcp import FastMCP
 
-mcp = FastMCP("pdf_phone")
+mcp = FastMCP("pdf_tools")
 
 # ---------------------------------------------------------------------------
 # Lazy-loaded singletons
