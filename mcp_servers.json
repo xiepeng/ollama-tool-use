@@ -1,10 +1,5 @@
 {
   "mcpServers": {
-    "fetch": {
-      "command": ".venv/bin/python",
-      "args": ["examples/fetch_server.py"],
-      "env": {}
-    },
     "pdf_tools": {
       "command": ".venv/bin/python",
       "args": ["examples/pdf_tools_server.py"],

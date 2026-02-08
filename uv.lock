@@ -848,7 +848,6 @@ name = "ollama-tool-use"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "httpx" },
     { name = "mcp" },
     { name = "openai" },
     { name = "paddleocr" },
@@ -861,7 +860,6 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "httpx", specifier = ">=0.27" },
     { name = "mcp", specifier = ">=1.25,<2" },
     { name = "openai", specifier = ">=1.50" },
     { name = "paddleocr", specifier = ">=2.7" },
