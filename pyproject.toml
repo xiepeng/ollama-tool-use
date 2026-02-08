@@ -13,7 +13,6 @@ dependencies = [
     "transformers>=4.40",
     "torch>=2.2",
     "Pillow>=10.0",
-    "phonenumbers>=8.13",
 ]
 
 [project.scripts]

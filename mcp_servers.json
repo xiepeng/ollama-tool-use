@@ -1,12 +1,12 @@
 {
   "mcpServers": {
     "fetch": {
-      "command": "python",
+      "command": ".venv/bin/python",
       "args": ["examples/fetch_server.py"],
       "env": {}
     },
     "pdf_phone": {
-      "command": "python",
+      "command": ".venv/bin/python",
       "args": ["examples/pdf_phone_server.py"],
       "env": {}
     }

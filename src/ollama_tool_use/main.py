@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import sys
 from pathlib import Path
 
@@ -17,18 +18,68 @@ SYSTEM_PROMPT = (
     "Use the available tools when needed to answer the user's questions."
 )
 
-PDF_SYSTEM_PROMPT = (
-    "You are a document analysis assistant. You have tools to extract phone numbers "
-    "from PDF files. When given a PDF path, use the tools in this order:\n"
-    "1. Call pdf_to_images to convert the PDF pages to images\n"
-    "2. For each page image, call ocr_extract_text to get text with bounding boxes\n"
-    "3. For each page, call detect_layout with the image and OCR results\n"
-    "4. For each page, call find_phone_numbers with the OCR results and page number\n"
-    "5. Compile and report all found phone numbers with their bounding boxes and page numbers.\n"
-    "Alternatively, you can use extract_phones_from_pdf for a single-call approach."
-)
-
 MAX_TOOL_ITERATIONS = 50
+
+
+def _build_extraction_prompt(target: str) -> str:
+    """Build a system prompt that instructs the LLM to extract *target* from a PDF."""
+    return (
+        f"You are a document analysis assistant. Your task is to extract all "
+        f"{target} from a PDF document.\n\n"
+        "STEP 1: Call pdf_phone__pdf_to_images with the PDF path to convert pages to images.\n"
+        "STEP 2: For each page image, call pdf_phone__ocr_extract_text to get text with bounding boxes.\n"
+        "STEP 3: Optionally call pdf_phone__detect_layout for additional context.\n"
+        f"STEP 4: Analyze the OCR results to identify all {target}. Use surrounding "
+        "text as context (labels, headers, nearby words) to determine what each "
+        "piece of text represents. Be aware that handwritten text may be misread "
+        "by OCR — common misreads include: O or o -> 0, l or I or i -> 1, "
+        "S or s -> 5, B or b -> 8, Z or z -> 2, g or q -> 9. "
+        "Consider these corrections when a text fragment looks like it could be "
+        f"a {target} based on context.\n\n"
+        "IMPORTANT: When you have finished analyzing all pages, respond with ONLY "
+        "a JSON object (no markdown, no explanation, no extra text). Use this exact schema:\n"
+        "{\n"
+        '  "items": [\n'
+        "    {\n"
+        '      "value": "<the extracted value>",\n'
+        '      "page": <1-based page number>,\n'
+        '      "bounding_box": [x_min, y_min, x_max, y_max],\n'
+        '      "confidence": "high" | "medium" | "low",\n'
+        '      "context": "<nearby text that helped identify this>"\n'
+        "    }\n"
+        "  ]\n"
+        "}\n\n"
+        "If no items are found, return {\"items\": []}.\n"
+        "Do NOT include any text before or after the JSON object."
+    )
+
+
+def _extract_json(text: str) -> dict:
+    """Parse a JSON object from the LLM's response text."""
+    # Try direct parse first
+    stripped = text.strip()
+    try:
+        return json.loads(stripped)
+    except json.JSONDecodeError:
+        pass
+
+    # Try extracting from ```json ... ``` fenced blocks
+    m = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", stripped, re.DOTALL)
+    if m:
+        try:
+            return json.loads(m.group(1))
+        except json.JSONDecodeError:
+            pass
+
+    # Try finding the outermost { ... }
+    m = re.search(r"\{.*\}", stripped, re.DOTALL)
+    if m:
+        try:
+            return json.loads(m.group(0))
+        except json.JSONDecodeError:
+            pass
+
+    raise ValueError(f"Could not extract JSON from LLM response:\n{text}")
 
 
 async def _run_tool_loop(
@@ -36,8 +87,11 @@ async def _run_tool_loop(
     mcp: MCPManager,
     tools: list[dict],
     messages: list[dict],
-) -> None:
-    """Run the LLM tool-calling loop until a final text response or max iterations."""
+) -> str | None:
+    """Run the LLM tool-calling loop until a final text response or max iterations.
+
+    Returns the final assistant text, or None if max iterations were reached.
+    """
     for iteration in range(MAX_TOOL_ITERATIONS):
         response = await llm.chat(messages, tools=tools if tools else None)
         choice = response.choices[0]
@@ -53,7 +107,7 @@ async def _run_tool_loop(
                 except json.JSONDecodeError:
                     fn_args = {}
 
-                print(f"  [Calling tool: {fn_name}]")
+                print(f"  [Calling tool: {fn_name}]", file=sys.stderr)
                 log.debug("Tool call args: %s", fn_args)
 
                 try:
@@ -70,11 +124,12 @@ async def _run_tool_loop(
                     }
                 )
         else:
-            print(f"\n{msg.content}")
-            messages.append({"role": "assistant", "content": msg.content or ""})
-            return
-    else:
-        print("\n  [Stopped: reached max tool-call iterations]")
+            content = msg.content or ""
+            messages.append({"role": "assistant", "content": content})
+            return content
+
+    print("  [Stopped: reached max tool-call iterations]", file=sys.stderr)
+    return None
 
 
 async def repl(llm: LLMClient, mcp: MCPManager, tools: list[dict]) -> None:
@@ -92,46 +147,62 @@ async def repl(llm: LLMClient, mcp: MCPManager, tools: list[dict]) -> None:
             break
 
         messages.append({"role": "user", "content": user_input})
-        await _run_tool_loop(llm, mcp, tools, messages)
+        reply = await _run_tool_loop(llm, mcp, tools, messages)
+        if reply is not None:
+            print(f"\n{reply}")
 
 
-async def run_pdf_extraction(
-    llm: LLMClient, mcp: MCPManager, tools: list[dict], pdf_path: str,
+async def run_llm_extraction(
+    llm: LLMClient,
+    mcp: MCPManager,
+    tools: list[dict],
+    pdf_path: str,
+    target: str,
 ) -> None:
-    """Process a PDF for phone number extraction and exit."""
+    """Use the LLM to orchestrate tools and extract *target* from a PDF."""
+    system_prompt = _build_extraction_prompt(target)
     messages: list[dict] = [
-        {"role": "system", "content": PDF_SYSTEM_PROMPT},
-        {
-            "role": "user",
-            "content": (
-                f"Extract all phone numbers from the PDF file at: {pdf_path}\n"
-                "Use the available tools to process each page. Report every phone "
-                "number found along with its bounding box coordinates and page number."
-            ),
-        },
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": f"Extract all {target} from: {pdf_path}"},
     ]
-    await _run_tool_loop(llm, mcp, tools, messages)
+
+    print(f"Extracting {target} from {pdf_path} ...", file=sys.stderr)
+    reply = await _run_tool_loop(llm, mcp, tools, messages)
+
+    if reply is None:
+        print("Error: LLM did not produce a final response", file=sys.stderr)
+        sys.exit(1)
+
+    try:
+        result = _extract_json(reply)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+    print(json.dumps(result, indent=2))
 
 
-async def main(pdf_path: str | None = None) -> None:
+async def main(
+    pdf_path: str | None = None,
+    target: str = "phone numbers",
+) -> None:
     config = load_config()
     mcp = MCPManager()
 
     try:
-        print("Connecting to MCP servers...")
+        print("Connecting to MCP servers...", file=sys.stderr)
         await mcp.connect_all(config.mcp_servers)
 
-        print("Discovering tools...")
+        print("Discovering tools...", file=sys.stderr)
         tools = await mcp.discover_tools()
         tool_names = [t["function"]["name"] for t in tools]
-        print(f"Found {len(tools)} tool(s): {tool_names}")
+        print(f"Found {len(tools)} tool(s): {tool_names}", file=sys.stderr)
 
         llm = LLMClient(config.ollama_base_url, config.model)
 
         if pdf_path:
             abs_path = str(Path(pdf_path).resolve())
-            print(f"\nProcessing PDF: {abs_path}")
-            await run_pdf_extraction(llm, mcp, tools, abs_path)
+            await run_llm_extraction(llm, mcp, tools, abs_path, target)
         else:
             print("\nReady. Type your message (or 'exit' to quit).")
             await repl(llm, mcp, tools)
@@ -156,7 +227,16 @@ def cli_entry() -> None:
             print("Error: --pdf requires a file path argument", file=sys.stderr)
             sys.exit(1)
 
-    asyncio.run(main(pdf_path=pdf_path))
+    target = "phone numbers"
+    if "--target" in sys.argv:
+        idx = sys.argv.index("--target")
+        if idx + 1 < len(sys.argv):
+            target = sys.argv[idx + 1]
+        else:
+            print("Error: --target requires a value", file=sys.stderr)
+            sys.exit(1)
+
+    asyncio.run(main(pdf_path=pdf_path, target=target))
 
 
 if __name__ == "__main__":
